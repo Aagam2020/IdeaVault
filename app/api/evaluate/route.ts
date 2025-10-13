@@ -1,3 +1,4 @@
+// app/api/evaluate/route.ts
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
 import { EvalJSONSchema } from "../../../lib/schema";
@@ -9,7 +10,7 @@ const SYSTEM_PROMPT = `You are a pragmatic venture analyst for early-stage softw
 The user will provide a one-line idea (often vague). Infer missing context (audience, geography, business model) explicitly as "assumptions".
 Return a concise, useful assessment strictly in the JSON schema provided.
 Use India-aware examples when relevant. Avoid hype, avoid hallucinated numbers.
-Keep each note under 24 words. Avoid repeating the idea back verbatim.`;
+Keep each note under 24 words. Avoid repeating the idea back verbatim. Return ONLY JSON with no extra commentary.`;
 
 const SCHEMA_SNIPPET = `{
   "meta": {"idea_title": "string", "one_liner": "string", "overall_score": 0, "verdict": "Weak | Promising | Strong"},
@@ -55,6 +56,7 @@ export async function POST(req: Request) {
     }
 
     const client = new OpenAI({ apiKey });
+
     const userPrompt = `Idea: "${idea}"
 Optional context:
 - Category: ${category}
@@ -68,16 +70,21 @@ JSON schema:
 ${SCHEMA_SNIPPET}
 `;
 
-    const completion = await client.responses.create({
-      model: "gpt-4.1-mini",
-      response_format: { type: "json_object" },
-      input: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: userPrompt },
+    // Use Chat Completions (stable types) instead of Responses API
+    const completion = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      temperature: 0.3,
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT + "\nReturn ONLY JSON. No markdown code fences." },
+        { role: "user", content: userPrompt }
       ]
+      // If you want to enforce JSON mode with newer SDKs, you can add:
+      // response_format: { type: "json_object" } as any
     });
 
-    const text = completion.output_text || "{}";
+    const text = completion.choices[0]?.message?.content ?? "{}";
+
+    // Parse + validate with Zod to guarantee a safe shape
     const parsed = JSON.parse(text);
     const validated = EvalJSONSchema.parse(parsed);
 
