@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
-import { EvalJSONSchema } from '@/lib/schema';
+import { EvalJSONSchema } from "../../../lib/schema";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -80,7 +80,7 @@ ${SCHEMA_SNIPPET}
     const text = completion.output_text || "{}";
     const parsed = JSON.parse(text);
 
-    const validated = EvalJSONSchema.parse(parsed);
+    const validated = (await import("../../../lib/schema")).EvalJSONSchema.parse(parsed);
     return NextResponse.json({ result: validated });
 
   } catch (err: any) {
