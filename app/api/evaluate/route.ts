@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
-import { EvalJSONSchema } from '../../lib/schema';
+import { EvalJSONSchema } from "../../lib/schema";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
