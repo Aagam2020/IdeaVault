@@ -10,7 +10,7 @@ export default function ScoreBar({ label, score, note }: { label: string; score:
         <span className="text-gray-500">{score.toFixed(1)}/10</span>
       </div>
       <div className="h-2 w-full rounded-full bg-gray-200 overflow-hidden">
-        <div className="h-full bg-indigo" style={{ width: pct + '%' }} />
+        <div className="h-full bg-indigo-600" style={{ width: pct + '%' }} />
       </div>
       <div className="text-xs text-gray-500">{note}</div>
     </div>
