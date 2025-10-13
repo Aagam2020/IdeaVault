@@ -1,11 +1,9 @@
-// app/api/evaluate/route.ts
 import { NextResponse } from "next/server";
 
-// If you already have a schema / type file, you can import it here and validate.
-// import { IdeaEvaluationZod } from "@/lib/schema"; // optional
-
-// Minimal schema instruction we’ll enforce via prompt.
-// If your UI expects specific fields, list them here.
+/**
+ * Minimal JSON contract your UI can consume.
+ * Adjust fields if your frontend expects different names.
+ */
 const JSON_SHAPE = `
 Return ONLY valid JSON with this shape:
 {
@@ -29,11 +27,13 @@ Return ONLY valid JSON with this shape:
 const SYSTEM_RULES = `You are a pragmatic early-stage VC analyst.
 Be concise but specific. No fluff. Use realistic numbers/ranges when helpful.
 If the user input is too short or vague, make reasonable assumptions.
-${JSON_SHAPE}`;
+${JSON_SHAPE}
+`;
 
 type ReqBody = {
   idea?: string;
-  details?: string; // optional extra fields from your UI (if you have them)
+  // Add any extra optional fields from your UI here:
+  details?: string;
 };
 
 export async function POST(req: Request) {
@@ -46,21 +46,29 @@ export async function POST(req: Request) {
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return NextResponse.json({ error: "GEMINI_API_KEY not set." }, { status: 500 });
+      return NextResponse.json(
+        { error: "GEMINI_API_KEY is not set on the server." },
+        { status: 500 }
+      );
     }
 
-    // Gemini endpoint (v1beta) with JSON response enforced
+    // Stable v1 endpoint + latest model alias
     const url =
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=" +
+      "https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash-latest:generateContent?key=" +
       apiKey;
 
     const userText = `Idea: ${idea}${details ? `\nDetails: ${details}` : ""}`;
 
+    // Compose a single user message that includes the system-style guidance,
+    // then force JSON output via response_mime_type.
     const body = {
-      system_instruction: { parts: [{ text: SYSTEM_RULES }] },
-      contents: [{ role: "user", parts: [{ text: userText }] }],
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: SYSTEM_RULES + "\n\n" + userText }],
+        },
+      ],
       generationConfig: {
-        // Ask Gemini to return strict JSON
         response_mime_type: "application/json",
       },
     };
@@ -72,16 +80,43 @@ export async function POST(req: Request) {
     });
 
     if (!resp.ok) {
-      const errText = await resp.text();
+      const detail = await safeText(resp);
+      const status = resp.status;
+
+      // Helpful messages for common issues
+      if (status === 404) {
+        return NextResponse.json(
+          {
+            error:
+              "Gemini 404: Not Found. Check the endpoint and model name (use v1/models/gemini-1.5-flash-latest).",
+            detail,
+          },
+          { status }
+        );
+      }
+      if (status === 401 || status === 403) {
+        return NextResponse.json(
+          {
+            error:
+              "Gemini auth/permission error. Verify your API key and that the project has Gemini enabled.",
+            detail,
+          },
+          { status }
+        );
+      }
+
       return NextResponse.json(
-        { error: `Gemini error: ${resp.status} ${resp.statusText}`, detail: errText },
+        {
+          error: `Gemini error: ${status} ${resp.statusText}`,
+          detail,
+        },
         { status: 502 }
       );
     }
 
     const data = await resp.json();
 
-    // Gemini JSON is in candidates[0].content.parts[0].text
+    // Gemini returns the JSON string in candidates[0].content.parts[0].text
     const text =
       data?.candidates?.[0]?.content?.parts?.[0]?.text ??
       data?.candidates?.[0]?.content?.parts?.[0]?.stringValue;
@@ -93,12 +128,11 @@ export async function POST(req: Request) {
       );
     }
 
-    // Parse the model's JSON
-    let parsed: any = null;
+    // Try to parse as JSON. Also strip Markdown fences if present.
+    let parsed: any;
     try {
       parsed = JSON.parse(text);
-    } catch (e) {
-      // If the model returned markdown fences, try to strip them
+    } catch {
       const cleaned = text
         .replace(/^```json\s*/i, "")
         .replace(/^```\s*/i, "")
@@ -106,13 +140,16 @@ export async function POST(req: Request) {
       parsed = JSON.parse(cleaned);
     }
 
-    // Optional: validate with Zod if you have a schema
+    // If you have a Zod schema, you can validate here
     // const result = IdeaEvaluationZod.safeParse(parsed);
     // if (!result.success) {
-    //   return NextResponse.json({ error: "Invalid JSON shape", issues: result.error.issues }, { status: 422 });
+    //   return NextResponse.json(
+    //     { error: "Invalid JSON shape", issues: result.error.issues },
+    //     { status: 422 }
+    //   );
     // }
 
-    // Return to the UI (keep the top-level key if your UI expects it)
+    // Keep the server response shape the same your UI expects:
     return NextResponse.json({ data: parsed }, { status: 200 });
   } catch (err: any) {
     const msg = (err?.message || "").toLowerCase();
@@ -126,5 +163,14 @@ export async function POST(req: Request) {
       { error: "Failed to evaluate idea.", detail: String(err?.message || err) },
       { status: 500 }
     );
+  }
+}
+
+/** Safely read response text without throwing */
+async function safeText(r: Response) {
+  try {
+    return await r.text();
+  } catch {
+    return "";
   }
 }
