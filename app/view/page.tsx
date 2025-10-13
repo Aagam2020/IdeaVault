@@ -25,7 +25,7 @@ export default function PublicView() {
 
   if (!data) {
     return (
-      <div className="container py-16">
+      <div className="container mx-auto max-w-3xl px-4 py-16">
         <h1 className="text-2xl font-semibold">Invalid or missing link</h1>
         <p className="text-gray-600 mt-2">This public memo link appears to be broken.</p>
       </div>
@@ -38,13 +38,13 @@ export default function PublicView() {
   };
 
   return (
-    <div className="container py-10 print:py-0">
+    <div className="container mx-auto max-w-3xl px-4 py-10 print:py-0">
       <div className="flex items-center justify-between mb-6 print:hidden">
         <h1 className="text-xl font-semibold">IdeaVault — Public Memo</h1>
         <PrintButton />
       </div>
 
-      <div className="card p-6">
+      <div className="rounded-2xl border p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-xl font-semibold">{data.meta.idea_title}</h2>
@@ -52,12 +52,12 @@ export default function PublicView() {
           </div>
           <div className="text-right">
             <div className="text-2xl font-bold">{data.meta.overall_score.toFixed(1)} / 10</div>
-            <div className="text-xs uppercase tracking-wide text-indigo">{data.meta.verdict}</div>
+            <div className="text-xs uppercase tracking-wide text-indigo-600">{data.meta.verdict}</div>
           </div>
         </div>
       </div>
 
-      <div className="card p-6 mt-6">
+      <div className="rounded-2xl border p-6 mt-6">
         <div className="grid md:grid-cols-2 gap-4">
           {data.scores.map((s, i) => (
             <ScoreBar key={i} label={labels[s.key]} score={s.score} note={s.note} />
@@ -65,7 +65,7 @@ export default function PublicView() {
         </div>
       </div>
 
-      <div className="card p-6 mt-6 space-y-4">
+      <div className="rounded-2xl border p-6 mt-6 space-y-4">
         <Section title="Problem" body={data.memo.problem} />
         <Section title="Solution" body={data.memo.solution} />
         <Section title="Target Audience" body={data.memo.icp} />
@@ -77,7 +77,7 @@ export default function PublicView() {
 
       <div className="grid md:grid-cols-3 gap-4 mt-6">
         {data.next_steps.map((n, i) => (
-          <div key={i} className="card p-4">
+          <div key={i} className="rounded-2xl border p-4">
             <div className="text-sm font-semibold">{n.title}</div>
             <div className="text-sm text-gray-600 mt-1">{n.what}</div>
             <div className="text-xs text-gray-500 mt-2">Metric: {n.metric}</div>
@@ -85,7 +85,7 @@ export default function PublicView() {
         ))}
       </div>
 
-      <div className="card p-6 mt-6">
+      <div className="rounded-2xl border p-6 mt-6">
         <h3 className="font-semibold mb-3">Comparable Companies</h3>
         <div className="grid md:grid-cols-2 gap-3">
           {data.comparables.map((c, i) => (
