@@ -1,9 +1,10 @@
 'use client';
 import React, { useState, useEffect } from 'react';
-import ScoreBar from '@/components/ScoreBar';
-import Skeleton from '@/components/Skeleton';
+import ScoreBar from '../components/ScoreBar';
+import Skeleton from '../components/Skeleton';
 import { compressToEncodedURIComponent } from 'lz-string';
-import PrintButton from '@/components/PrintButton';
+import PrintButton from '../components/PrintButton';
+
 
 type EvalJSON = {
   meta: { idea_title: string; one_liner: string; overall_score: number; verdict: 'Weak'|'Promising'|'Strong' };
