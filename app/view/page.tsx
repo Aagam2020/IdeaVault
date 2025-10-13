@@ -1,9 +1,12 @@
 'use client';
-import React from 'react';
+import React, { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { decompressFromEncodedURIComponent } from 'lz-string';
 import ScoreBar from '../../components/ScoreBar';
 import PrintButton from '../../components/PrintButton';
+
+// Ensure this page is rendered dynamically (no SSG/prerender)
+export const dynamic = 'force-dynamic';
 
 type EvalJSON = {
   meta: { idea_title: string; one_liner: string; overall_score: number; verdict: 'Weak'|'Promising'|'Strong' };
@@ -14,13 +17,13 @@ type EvalJSON = {
   assumptions: string[];
 };
 
-export default function PublicView() {
+function ViewInner() {
   const params = useSearchParams();
   const d = params.get('d') || '';
   let data: EvalJSON | null = null;
   try {
     const json = decompressFromEncodedURIComponent(d || '') || '';
-    data = json ? JSON.parse(json) as EvalJSON : null;
+    data = json ? (JSON.parse(json) as EvalJSON) : null;
   } catch {}
 
   if (!data) {
@@ -101,6 +104,14 @@ export default function PublicView() {
         Assumptions: {data.assumptions.join(' · ')}
       </div>
     </div>
+  );
+}
+
+export default function PublicView() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-gray-500">Loading…</div>}>
+      <ViewInner />
+    </Suspense>
   );
 }
 
