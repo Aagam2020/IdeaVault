@@ -1,133 +1,44 @@
 // app/api/evaluate/route.ts
 import { NextResponse } from "next/server";
 
-type EvalResult = {
-  oneLiner: string;
-  summary: string;
-  market: string;
-  strengths: string[];
-  risks: string[];
-  nextSteps: string[];
-  score: number; // 0-100
-  verdict: "green" | "yellow" | "red";
-};
+function buildPrompt(oneLiner: string, adv?: { category?: string; audience?: string; geo?: string }) {
+  const bullets: string[] = [];
+  if (adv?.category) bullets.push(`Category: ${adv.category}`);
+  if (adv?.audience) bullets.push(`Audience: ${adv.audience}`);
+  if (adv?.geo) bullets.push(`Region: ${adv.geo}`);
 
-const DEFAULT_MODEL =
-  process.env.HF_MODEL || "mistralai/Mistral-7B-Instruct-v0.2";
-
-/** Try to pull the idea text from many possible keys + GET ?q= */
-async function getIdeaFromRequest(req: Request): Promise<string | undefined> {
-  // Handle GET ?q= idea
-  if (req.method === "GET") {
-    const url = new URL(req.url);
-    const q = url.searchParams.get("q");
-    if (q && q.trim()) return q.trim();
-    return undefined;
-  }
-
-  // POST/OPTIONS/etc with body
-  let body: any = {};
-  try {
-    body = await req.json();
-  } catch {
-    body = {};
-  }
-
-  const CANDIDATE_KEYS = [
-    "oneLiner",
-    "oneLine",
-    "oneliner",
-    "one_liner",
-    "line",
-    "idea",
-    "prompt",
-    "text",
-    "input",
-    "query",
-    "q",
-  ];
-
-  for (const k of CANDIDATE_KEYS) {
-    const v = body?.[k];
-    if (typeof v === "string" && v.trim()) return v.trim();
-  }
-
-  return undefined;
+  return [
+    "You are a pragmatic VC analyst. Evaluate the idea and produce a crisp VC-style memo.",
+    "",
+    `One-liner: ${oneLiner}`,
+    bullets.length ? `Context:\n- ${bullets.join("\n- ")}` : "",
+    "",
+    "Return sections: Problem, Solution, Market, Competition, GTM, Risks, Verdict.",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
-function buildPrompt({
-  oneLiner,
-  audience,
-  price,
-  extras,
-}: {
-  oneLiner: string;
-  audience?: string;
-  price?: string;
-  extras?: string;
-}) {
-  return `
-You are a pragmatic VC analyst. Evaluate the startup idea below and output **only valid JSON** that matches the schema. 
-Do not add explanations, markdown, or code fences.
-
-Idea (one line): "${oneLiner}"
-Target audience (optional): "${audience || ""}"
-Pricing (optional): "${price || ""}"
-Extra context (optional): "${extras || ""}"
-
-Return JSON with this exact shape and keys:
-
-{
-  "oneLiner": string,
-  "summary": string,
-  "market": string,
-  "strengths": [string, ...],
-  "risks": [string, ...],
-  "nextSteps": [string, ...],
-  "score": number,          // 0-100
-  "verdict": "green" | "yellow" | "red"
-}
-
-Guidelines:
-- "summary": 3–5 sentences, plain text.
-- "market": 1–2 sentences on user & market sizing/urgency.
-- "strengths": 3–6 crisp bullets.
-- "risks": 3–6 crisp bullets with concrete concerns.
-- "nextSteps": 3–6 specific, actionable steps.
-- "score": be realistic; average ideas ~50–65, exceptional >80.
-- "verdict": 
-    green   => score >= 75
-    yellow  => 55–74
-    red     => <55
-`;
-}
-
-function extractJson(text: string): any {
-  try {
-    return JSON.parse(text);
-  } catch {}
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start !== -1 && end !== -1 && end > start) {
-    const slice = text.slice(start, end + 1);
-    try {
-      return JSON.parse(slice);
-    } catch {}
-  }
-  throw new Error("Model did not return valid JSON.");
+async function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 async function callHF(prompt: string) {
   const hfKey = process.env.HUGGINGFACE_API_KEY;
-  if (!hfKey) throw new Error("Server missing HUGGINGFACE_API_KEY.");
+  if (!hfKey) throw new Error("Server missing HUGGINGFACE_API_KEY");
 
+  const model = process.env.HF_MODEL || "mistralai/Mistral-7B-Instruct-v0.2";
+  const url = `https://api-inference.huggingface.co/models/${encodeURIComponent(model)}`;
   const inputs = `<s>[INST] ${prompt} [/INST]`;
 
-  const res = await fetch(
-    `https://api-inference.huggingface.co/models/${encodeURIComponent(
-      DEFAULT_MODEL
-    )}`,
-    {
+  // Retry for cold starts & rate limits
+  const waits = [0, 1500, 3000, 6000];
+  let last = "";
+
+  for (let i = 0; i < waits.length; i++) {
+    if (i > 0) await sleep(waits[i]);
+
+    const res = await fetch(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${hfKey}`,
@@ -143,94 +54,75 @@ async function callHF(prompt: string) {
       }),
       // @ts-ignore
       next: { revalidate: 0 },
-    }
-  );
+    });
 
-  if (!res.ok) {
-    const t = await res.text().catch(() => "");
-    throw new Error(
-      `Hugging Face API error: ${res.status} ${res.statusText} ${t}`
-    );
+    last = await res.text().catch(() => "");
+
+    if (res.ok) {
+      let data: any;
+      try {
+        data = JSON.parse(last);
+      } catch {
+        throw new Error(`HF non-JSON: ${last.slice(0, 300)}`);
+      }
+      const text: string = Array.isArray(data)
+        ? data[0]?.generated_text ?? JSON.stringify(data)
+        : data?.generated_text ?? JSON.stringify(data);
+      return text;
+    }
+
+    if (res.status === 503 || res.status === 429) continue; // retry
+    throw new Error(`HF error ${res.status} ${res.statusText}: ${last.slice(0, 300)}`);
   }
 
-  const data = await res.json();
-  const text: string = Array.isArray(data)
-    ? data[0]?.generated_text ?? JSON.stringify(data)
-    : data?.generated_text ?? JSON.stringify(data);
-
-  return text;
-}
-
-function sanitize(parsed: any, fallbackOneLiner: string): EvalResult {
-  const out: EvalResult = {
-    oneLiner: parsed?.oneLiner || fallbackOneLiner,
-    summary: parsed?.summary || "",
-    market: parsed?.market || "",
-    strengths: Array.isArray(parsed?.strengths) ? parsed.strengths : [],
-    risks: Array.isArray(parsed?.risks) ? parsed.risks : [],
-    nextSteps: Array.isArray(parsed?.nextSteps) ? parsed.nextSteps : [],
-    score:
-      typeof parsed?.score === "number"
-        ? parsed.score
-        : 60,
-    verdict:
-      ["green", "yellow", "red"].includes(parsed?.verdict)
-        ? parsed.verdict
-        : (parsed?.score ?? 60) >= 75
-        ? "green"
-        : (parsed?.score ?? 60) >= 55
-        ? "yellow"
-        : "red",
-  };
-  return out;
+  throw new Error(`HF still not ready after retries. Last body: ${last.slice(0, 300)}`);
 }
 
 export async function POST(req: Request) {
   try {
-    const idea = await getIdeaFromRequest(req);
-    if (!idea) {
+    // Accept both shapes:
+    // 1) { oneLiner, advanced?: { category, audience, geo } }
+    // 2) { idea, category?, audience?, geo? }
+    const body = await req.json().catch(() => ({}));
+
+    const oneLiner: string | undefined =
+      body.oneLiner ?? body.idea ?? body.text ?? body.prompt;
+
+    const advanced: { category?: string; audience?: string; geo?: string } =
+      body.advanced ?? {
+        category: body.category,
+        audience: body.audience,
+        geo: body.geo,
+      };
+
+    if (!oneLiner || typeof oneLiner !== "string" || !oneLiner.trim()) {
       return NextResponse.json(
         {
-          error:
-            "Missing 'oneLiner' in request body (accepted keys: oneLiner, oneLine, oneliner, idea, prompt, text, input, query, q).",
+          error: "Bad Request",
+          details:
+            "Missing required field. Send either { oneLiner } or { idea } in the request body.",
         },
         { status: 400 }
       );
     }
 
-    // optional extras if the UI sends them (safe to ignore if absent)
-    let extras: any = {};
-    try {
-      extras = await req.json();
-    } catch {}
-    const prompt = buildPrompt({
-      oneLiner: idea,
-      audience: extras?.audience,
-      price: extras?.price,
-      extras: extras?.extras,
-    });
-
-    const raw = await callHF(prompt);
-    const parsed = extractJson(raw);
-    const clean = sanitize(parsed, idea);
+    const prompt = buildPrompt(oneLiner.trim(), advanced);
+    const memo = await callHF(prompt);
 
     return NextResponse.json(
-      { ok: true, model: DEFAULT_MODEL, data: clean },
+      {
+        memo,
+        raw: { prompt, model: process.env.HF_MODEL || "mistralai/Mistral-7B-Instruct-v0.2" },
+      },
       { status: 200 }
     );
   } catch (err: any) {
     return NextResponse.json(
-      { error: "Failed to evaluate idea.", details: err?.message || String(err) },
+      {
+        error: "Failed to evaluate idea.",
+        details: err?.message ?? String(err),
+      },
       { status: 500 }
     );
   }
-}
-
-export async function GET(req: Request) {
-  // Allow GET /api/evaluate?q=Your+idea
-  return POST(req);
-}
-
-export async function OPTIONS() {
-  return NextResponse.json({}, { status: 200 });
 }
