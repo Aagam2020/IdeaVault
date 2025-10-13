@@ -1,38 +1,30 @@
 import { NextResponse } from "next/server";
 
 /**
- * Minimal JSON contract your UI can consume.
- * Adjust fields if your frontend expects different names.
+ * Minimal JSON the UI expects. Keep this in sync with the frontend.
  */
 const JSON_SHAPE = `
 Return ONLY valid JSON with this shape:
 {
   "idea": string,
   "summary": string,
-  "overall_score": number,            // 0-100
-  "scores": {
-    "market": number,                 // 0-10
-    "product": number,                // 0-10
-    "moat": number,                   // 0-10
-    "timing": number                  // 0-10
-  },
-  "pros": string[],                   // 3-6 bullets
-  "cons": string[],                   // 3-6 bullets
-  "gtm": string,                      // brief go-to-market
-  "risks": string[],                  // top risks
+  "overall_score": number,
+  "scores": { "market": number, "product": number, "moat": number, "timing": number },
+  "pros": string[],
+  "cons": string[],
+  "gtm": string,
+  "risks": string[],
   "verdict": "green" | "yellow" | "red"
 }
 `;
 
 const SYSTEM_RULES = `You are a pragmatic early-stage VC analyst.
-Be concise but specific. No fluff. Use realistic numbers/ranges when helpful.
-If the user input is too short or vague, make reasonable assumptions.
+Be concise but specific. Use realistic ranges where helpful. If input is vague, make reasonable assumptions.
 ${JSON_SHAPE}
 `;
 
 type ReqBody = {
   idea?: string;
-  // Add any extra optional fields from your UI here:
   details?: string;
 };
 
@@ -52,16 +44,9 @@ export async function POST(req: Request) {
       );
     }
 
-    // Stable v1 endpoint + latest model alias
-    const url =
-      "https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash-latest:generateContent?key=" +
-      apiKey;
-
     const userText = `Idea: ${idea}${details ? `\nDetails: ${details}` : ""}`;
 
-    // Compose a single user message that includes the system-style guidance,
-    // then force JSON output via response_mime_type.
-    const body = {
+    const payload = {
       contents: [
         {
           role: "user",
@@ -73,62 +58,61 @@ export async function POST(req: Request) {
       },
     };
 
-    const resp = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    // Try v1 first, then v1beta as a fallback (some older keys/projects still route only via v1beta).
+    const urls = [
+      "https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash-latest:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent",
+    ];
 
-    if (!resp.ok) {
-      const detail = await safeText(resp);
-      const status = resp.status;
+    let data: any = null;
+    let lastErrorDetail = "";
+    for (const base of urls) {
+      const url = `${base}?key=${apiKey}`;
 
-      // Helpful messages for common issues
-      if (status === 404) {
-        return NextResponse.json(
-          {
-            error:
-              "Gemini 404: Not Found. Check the endpoint and model name (use v1/models/gemini-1.5-flash-latest).",
-            detail,
-          },
-          { status }
-        );
-      }
-      if (status === 401 || status === 403) {
-        return NextResponse.json(
-          {
-            error:
-              "Gemini auth/permission error. Verify your API key and that the project has Gemini enabled.",
-            detail,
-          },
-          { status }
-        );
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // Provide the API key in both places (query + header) for maximum compatibility
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (resp.ok) {
+        data = await resp.json();
+        break;
       }
 
+      // collect error text and try the next endpoint
+      const txt = await safeText(resp);
+      lastErrorDetail = `Status ${resp.status} ${resp.statusText}: ${txt}`;
+    }
+
+    if (!data) {
       return NextResponse.json(
         {
-          error: `Gemini error: ${status} ${resp.statusText}`,
-          detail,
+          error:
+            "Gemini error: endpoint/model not found or not enabled for your key (tried v1 and v1beta).",
+          detail: lastErrorDetail,
         },
         { status: 502 }
       );
     }
 
-    const data = await resp.json();
-
-    // Gemini returns the JSON string in candidates[0].content.parts[0].text
+    // Extract model output text:
     const text =
       data?.candidates?.[0]?.content?.parts?.[0]?.text ??
       data?.candidates?.[0]?.content?.parts?.[0]?.stringValue;
 
     if (!text) {
       return NextResponse.json(
-        { error: "No content returned from Gemini." },
+        { error: "No content returned from Gemini.", detail: JSON.stringify(data) },
         { status: 502 }
       );
     }
 
-    // Try to parse as JSON. Also strip Markdown fences if present.
+    // Parse JSON. Strip markdown fences if present.
     let parsed: any;
     try {
       parsed = JSON.parse(text);
@@ -140,16 +124,6 @@ export async function POST(req: Request) {
       parsed = JSON.parse(cleaned);
     }
 
-    // If you have a Zod schema, you can validate here
-    // const result = IdeaEvaluationZod.safeParse(parsed);
-    // if (!result.success) {
-    //   return NextResponse.json(
-    //     { error: "Invalid JSON shape", issues: result.error.issues },
-    //     { status: 422 }
-    //   );
-    // }
-
-    // Keep the server response shape the same your UI expects:
     return NextResponse.json({ data: parsed }, { status: 200 });
   } catch (err: any) {
     const msg = (err?.message || "").toLowerCase();
@@ -166,7 +140,6 @@ export async function POST(req: Request) {
   }
 }
 
-/** Safely read response text without throwing */
 async function safeText(r: Response) {
   try {
     return await r.text();
