@@ -79,11 +79,10 @@ ${SCHEMA_SNIPPET}
 
     const text = completion.output_text || "{}";
     const parsed = JSON.parse(text);
+    const validated = EvalJSONSchema.parse(parsed);
 
-    const validated = (await import("../../../lib/schema")).EvalJSONSchema.parse(parsed);
     return NextResponse.json({ result: validated });
-
-  } catch (err: any) {
+  } catch (err) {
     console.error(err);
     return NextResponse.json({ error: "Failed to evaluate idea." }, { status: 500 });
   }
