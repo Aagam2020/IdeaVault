@@ -92,14 +92,15 @@ export async function POST(req: Request) {
     }
 
     const body = (await req.json()) as BodyIn;
-    if (!body?.oneLiner?.trim()) {
+   const idea = body?.oneLiner || body?.oneLine; // support both
+if (!idea?.trim()) {
       return NextResponse.json(
         { ok: false, error: "Missing 'oneLiner' in request body" },
         { status: 400 }
       );
     }
 
-    const prompt = buildPrompt(body);
+const prompt = buildPrompt({ oneLiner: idea, ...body });
 
     const hfRes = await fetch(HF_URL, {
       method: "POST",
