@@ -1,166 +1,204 @@
 // app/api/evaluate/route.ts
 import { NextResponse } from "next/server";
-import { z } from "zod";
 
-// If you already have a schema in lib/schema.ts keep this import.
-// Otherwise, this local fallback schema matches the UI we made.
-let IdeaSchema: z.ZodTypeAny;
-try {
-  // @ts-ignore – your project already has this in /lib/schema.ts
-  ({ IdeaSchema } = await import("@/lib/schema"));
-} catch {
-  IdeaSchema = z.object({
-    headline: z.string(),
-    summary: z.string(),
-    score: z.number().min(0).max(100),
-    pros: z.array(z.string()),
-    cons: z.array(z.string()),
-    demand_signals: z.array(z.string()),
-    risks: z.array(z.string()),
-    suggested_mvp: z.string(),
-  });
-}
-
-// --- CONFIG ----
-const HF_MODEL =
-  process.env.HF_MODEL || "HuggingFaceH4/zephyr-7b-beta"; // safe public instruct model
-const HF_URL = `https://api-inference.huggingface.co/models/${HF_MODEL}`;
-
-export const runtime = "nodejs"; // safest for external fetch
-
-type BodyIn = {
+/** A small shape for the structured result we want to return to the UI */
+type EvalResult = {
   oneLiner: string;
-  // advanced fields are optional; keep as string or undefined
-  audience?: string;
-  market?: string;
-  constraints?: string;
+  summary: string;
+  market: string;
+  strengths: string[];
+  risks: string[];
+  nextSteps: string[];
+  score: number; // 0-100
+  verdict: "green" | "yellow" | "red";
 };
 
-function buildPrompt(input: BodyIn) {
-  const { oneLiner, audience, market, constraints } = input;
+const DEFAULT_MODEL = process.env.HF_MODEL || "mistralai/Mistral-7B-Instruct-v0.2";
 
+/** Build a crisp JSON-only instruction for the model */
+function buildPrompt({
+  oneLiner,
+  audience,
+  price,
+  extras,
+}: {
+  oneLiner: string;
+  audience?: string;
+  price?: string;
+  extras?: string;
+}) {
   return `
-You are a pragmatic product strategist. Evaluate the idea and return ONLY a strict JSON object that matches this TypeScript schema:
+You are a pragmatic VC analyst. Evaluate the startup idea below and output **only valid JSON** that matches the schema. 
+Do not add explanations, markdown, or code fences.
+
+Idea (one line): "${oneLiner}"
+Target audience (optional): "${audience || ""}"
+Pricing (optional): "${price || ""}"
+Extra context (optional): "${extras || ""}"
+
+Return JSON with this exact shape and keys:
 
 {
-  "headline": string,
+  "oneLiner": string,
   "summary": string,
-  "score": number, // 0-100
-  "pros": string[],
-  "cons": string[],
-  "demand_signals": string[],
-  "risks": string[],
-  "suggested_mvp": string
+  "market": string,
+  "strengths": [string, ...],
+  "risks": [string, ...],
+  "nextSteps": [string, ...],
+  "score": number,          // 0-100
+  "verdict": "green" | "yellow" | "red"
 }
 
-Rules:
-- Return valid JSON only (no backticks or extra text).
-- Keep it concise but useful.
-- "score" must be a number 0..100.
-
-Idea (one-line): "${oneLiner}"
-${audience ? `Target audience: ${audience}` : ""}
-${market ? `Market: ${market}` : ""}
-${constraints ? `Constraints: ${constraints}` : ""}
-`.trim();
+Guidelines:
+- "summary": 3–5 sentences, plain text.
+- "market": 1–2 sentences on user & market sizing/urgency.
+- "strengths": 3–6 crisp bullets.
+- "risks": 3–6 crisp bullets with concrete concerns.
+- "nextSteps": 3–6 specific, actionable steps.
+- "score": be realistic; average ideas ~50–65, exceptional >80.
+- "verdict": 
+    green   => score >= 75
+    yellow  => 55–74
+    red     => <55
+`;
 }
 
-function extractJson(text: string) {
-  // Try raw first
+/** Robustly pull JSON out of a model response string */
+function extractJson(text: string): any {
+  // Try the whole string first
   try {
     return JSON.parse(text);
   } catch {}
 
-  // Try to extract the first JSON object in the text
-  const match = text.match(/\{[\s\S]*\}/);
-  if (match) {
+  // Try to find the outermost {...} block
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start !== -1 && end !== -1 && end > start) {
+    const slice = text.slice(start, end + 1);
     try {
-      return JSON.parse(match[0]);
+      return JSON.parse(slice);
     } catch {}
   }
-  return null;
+  throw new Error("Model did not return valid JSON.");
 }
 
 export async function POST(req: Request) {
   try {
-    const token = process.env.HUGGINGFACE_API_KEY;
-    if (!token) {
+    const hfKey = process.env.HUGGINGFACE_API_KEY;
+    if (!hfKey) {
       return NextResponse.json(
-        { ok: false, error: "Missing HUGGINGFACE_API_KEY" },
+        { error: "Server missing HUGGINGFACE_API_KEY." },
         { status: 500 }
       );
     }
 
-    const body = (await req.json()) as BodyIn;
-   const idea = body?.oneLiner || body?.oneLine; // support both
-if (!idea?.trim()) {
+    const body = await req.json().catch(() => ({} as any));
+
+    // Accept both "oneLiner" and the legacy "oneLine" from the UI
+    const idea: string | undefined = body?.oneLiner || body?.oneLine;
+
+    if (!idea || !idea.trim()) {
       return NextResponse.json(
-        { ok: false, error: "Missing 'oneLiner' in request body" },
+        { error: "Missing 'oneLiner' in request body" },
         { status: 400 }
       );
     }
 
-const prompt = buildPrompt({ oneLiner: idea, ...body });
+    // Optional extra fields from your UI (safe to omit)
+    const audience: string | undefined = body?.audience;
+    const price: string | undefined = body?.price;
+    const extras: string | undefined = body?.extras;
 
-    const hfRes = await fetch(HF_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        // Disable caching to reduce "cold" model surprises
-        "x-use-cache": "false",
-      },
-      body: JSON.stringify({
-        inputs: prompt,
-        parameters: {
-          max_new_tokens: 900,
-          temperature: 0.25,
-          return_full_text: false,
-        },
-      }),
+    const prompt = buildPrompt({
+      oneLiner: idea.trim(),
+      audience,
+      price,
+      extras,
     });
 
-    if (!hfRes.ok) {
-      const errText = await hfRes.text();
+    // Mistral-style chat formatting via Inference API
+    // We ask the model to output ONLY JSON (enforced above)
+    const inputs = `<s>[INST] ${prompt} [/INST]`;
+
+    const response = await fetch(
+      `https://api-inference.huggingface.co/models/${encodeURIComponent(
+        DEFAULT_MODEL
+      )}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${hfKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          inputs,
+          parameters: {
+            max_new_tokens: 800,
+            temperature: 0.5,
+            return_full_text: false,
+          },
+        }),
+        // HF free tier can be a bit slow at cold start
+        // you can bump this if you see timeouts on first run
+        // @ts-ignore
+        next: { revalidate: 0 },
+      }
+    );
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
       return NextResponse.json(
-        { ok: false, error: `HF error: ${hfRes.status} ${errText}` },
+        {
+          error: `Hugging Face API error: ${response.status} ${response.statusText}`,
+          details: errText,
+        },
         { status: 502 }
       );
     }
 
-    // HF inference responses can be:
-    // - an array like [{ generated_text: "..." }]
-    // - a string (rare)
-    const data = await hfRes.json();
+    // The Inference API often returns an array like:
+    // [{ generated_text: "...response..." }]
+    const data = await response.json();
 
-    let txt: string =
-      Array.isArray(data) && data.length && data[0]?.generated_text
-        ? data[0].generated_text
-        : typeof data === "string"
-        ? data
-        : JSON.stringify(data);
+    const text: string =
+      Array.isArray(data)
+        ? data[0]?.generated_text ?? JSON.stringify(data)
+        : data?.generated_text ?? JSON.stringify(data);
 
-    const parsed = extractJson(txt);
-    if (!parsed) {
-      return NextResponse.json(
-        { ok: false, error: "Model did not return valid JSON", raw: txt },
-        { status: 500 }
-      );
+    const parsed = extractJson(text) as EvalResult;
+
+    // Minimal sanity checks to avoid crashing the UI
+    if (!parsed?.oneLiner) parsed.oneLiner = idea;
+    if (typeof parsed?.score !== "number") parsed.score = 60;
+    if (!["green", "yellow", "red"].includes(parsed?.verdict)) {
+      parsed.verdict = parsed.score >= 75 ? "green" : parsed.score >= 55 ? "yellow" : "red";
     }
+    if (!Array.isArray(parsed.strengths)) parsed.strengths = [];
+    if (!Array.isArray(parsed.risks)) parsed.risks = [];
+    if (!Array.isArray(parsed.nextSteps)) parsed.nextSteps = [];
+    if (!parsed.summary) parsed.summary = "";
+    if (!parsed.market) parsed.market = "";
 
-    const check = IdeaSchema.safeParse(parsed);
-    if (!check.success) {
-      return NextResponse.json(
-        { ok: false, error: "JSON failed validation", issues: check.error.issues, raw: parsed },
-        { status: 422 }
-      );
-    }
-
-    return NextResponse.json({ ok: true, data: check.data });
+    return NextResponse.json(
+      {
+        ok: true,
+        model: DEFAULT_MODEL,
+        data: parsed,
+      },
+      { status: 200 }
+    );
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || "Unknown server error" },
+      {
+        error: "Failed to evaluate idea.",
+        details: err?.message || String(err),
+      },
       { status: 500 }
     );
-    }
+  }
+}
+
+// Optional: allow OPTIONS for CORS if you ever call this from another origin
+export async function OPTIONS() {
+  return NextResponse.json({}, { status: 200 });
 }
