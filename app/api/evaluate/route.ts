@@ -70,7 +70,7 @@ JSON schema:
 ${SCHEMA_SNIPPET}
 `;
 
-    // Use Chat Completions (stable types) instead of Responses API
+    // Use Chat Completions (stable) – NOT responses.create
     const completion = await client.chat.completions.create({
       model: "gpt-4o-mini",
       temperature: 0.3,
@@ -78,13 +78,9 @@ ${SCHEMA_SNIPPET}
         { role: "system", content: SYSTEM_PROMPT + "\nReturn ONLY JSON. No markdown code fences." },
         { role: "user", content: userPrompt }
       ]
-      // If you want to enforce JSON mode with newer SDKs, you can add:
-      // response_format: { type: "json_object" } as any
     });
 
     const text = completion.choices[0]?.message?.content ?? "{}";
-
-    // Parse + validate with Zod to guarantee a safe shape
     const parsed = JSON.parse(text);
     const validated = EvalJSONSchema.parse(parsed);
 
