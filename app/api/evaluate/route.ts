@@ -1,7 +1,6 @@
 // app/api/evaluate/route.ts
 import { NextResponse } from "next/server";
 
-/** A small shape for the structured result we want to return to the UI */
 type EvalResult = {
   oneLiner: string;
   summary: string;
@@ -13,9 +12,49 @@ type EvalResult = {
   verdict: "green" | "yellow" | "red";
 };
 
-const DEFAULT_MODEL = process.env.HF_MODEL || "mistralai/Mistral-7B-Instruct-v0.2";
+const DEFAULT_MODEL =
+  process.env.HF_MODEL || "mistralai/Mistral-7B-Instruct-v0.2";
 
-/** Build a crisp JSON-only instruction for the model */
+/** Try to pull the idea text from many possible keys + GET ?q= */
+async function getIdeaFromRequest(req: Request): Promise<string | undefined> {
+  // Handle GET ?q= idea
+  if (req.method === "GET") {
+    const url = new URL(req.url);
+    const q = url.searchParams.get("q");
+    if (q && q.trim()) return q.trim();
+    return undefined;
+  }
+
+  // POST/OPTIONS/etc with body
+  let body: any = {};
+  try {
+    body = await req.json();
+  } catch {
+    body = {};
+  }
+
+  const CANDIDATE_KEYS = [
+    "oneLiner",
+    "oneLine",
+    "oneliner",
+    "one_liner",
+    "line",
+    "idea",
+    "prompt",
+    "text",
+    "input",
+    "query",
+    "q",
+  ];
+
+  for (const k of CANDIDATE_KEYS) {
+    const v = body?.[k];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+
+  return undefined;
+}
+
 function buildPrompt({
   oneLiner,
   audience,
@@ -63,14 +102,10 @@ Guidelines:
 `;
 }
 
-/** Robustly pull JSON out of a model response string */
 function extractJson(text: string): any {
-  // Try the whole string first
   try {
     return JSON.parse(text);
   } catch {}
-
-  // Try to find the outermost {...} block
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start !== -1 && end !== -1 && end > start) {
@@ -82,123 +117,120 @@ function extractJson(text: string): any {
   throw new Error("Model did not return valid JSON.");
 }
 
+async function callHF(prompt: string) {
+  const hfKey = process.env.HUGGINGFACE_API_KEY;
+  if (!hfKey) throw new Error("Server missing HUGGINGFACE_API_KEY.");
+
+  const inputs = `<s>[INST] ${prompt} [/INST]`;
+
+  const res = await fetch(
+    `https://api-inference.huggingface.co/models/${encodeURIComponent(
+      DEFAULT_MODEL
+    )}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${hfKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        inputs,
+        parameters: {
+          max_new_tokens: 800,
+          temperature: 0.5,
+          return_full_text: false,
+        },
+      }),
+      // @ts-ignore
+      next: { revalidate: 0 },
+    }
+  );
+
+  if (!res.ok) {
+    const t = await res.text().catch(() => "");
+    throw new Error(
+      `Hugging Face API error: ${res.status} ${res.statusText} ${t}`
+    );
+  }
+
+  const data = await res.json();
+  const text: string = Array.isArray(data)
+    ? data[0]?.generated_text ?? JSON.stringify(data)
+    : data?.generated_text ?? JSON.stringify(data);
+
+  return text;
+}
+
+function sanitize(parsed: any, fallbackOneLiner: string): EvalResult {
+  const out: EvalResult = {
+    oneLiner: parsed?.oneLiner || fallbackOneLiner,
+    summary: parsed?.summary || "",
+    market: parsed?.market || "",
+    strengths: Array.isArray(parsed?.strengths) ? parsed.strengths : [],
+    risks: Array.isArray(parsed?.risks) ? parsed.risks : [],
+    nextSteps: Array.isArray(parsed?.nextSteps) ? parsed.nextSteps : [],
+    score:
+      typeof parsed?.score === "number"
+        ? parsed.score
+        : 60,
+    verdict:
+      ["green", "yellow", "red"].includes(parsed?.verdict)
+        ? parsed.verdict
+        : (parsed?.score ?? 60) >= 75
+        ? "green"
+        : (parsed?.score ?? 60) >= 55
+        ? "yellow"
+        : "red",
+  };
+  return out;
+}
+
 export async function POST(req: Request) {
   try {
-    const hfKey = process.env.HUGGINGFACE_API_KEY;
-    if (!hfKey) {
+    const idea = await getIdeaFromRequest(req);
+    if (!idea) {
       return NextResponse.json(
-        { error: "Server missing HUGGINGFACE_API_KEY." },
-        { status: 500 }
-      );
-    }
-
-    const body = await req.json().catch(() => ({} as any));
-
-    // Accept both "oneLiner" and the legacy "oneLine" from the UI
-    const idea: string | undefined = body?.oneLiner || body?.oneLine;
-
-    if (!idea || !idea.trim()) {
-      return NextResponse.json(
-        { error: "Missing 'oneLiner' in request body" },
+        {
+          error:
+            "Missing 'oneLiner' in request body (accepted keys: oneLiner, oneLine, oneliner, idea, prompt, text, input, query, q).",
+        },
         { status: 400 }
       );
     }
 
-    // Optional extra fields from your UI (safe to omit)
-    const audience: string | undefined = body?.audience;
-    const price: string | undefined = body?.price;
-    const extras: string | undefined = body?.extras;
-
+    // optional extras if the UI sends them (safe to ignore if absent)
+    let extras: any = {};
+    try {
+      extras = await req.json();
+    } catch {}
     const prompt = buildPrompt({
-      oneLiner: idea.trim(),
-      audience,
-      price,
-      extras,
+      oneLiner: idea,
+      audience: extras?.audience,
+      price: extras?.price,
+      extras: extras?.extras,
     });
 
-    // Mistral-style chat formatting via Inference API
-    // We ask the model to output ONLY JSON (enforced above)
-    const inputs = `<s>[INST] ${prompt} [/INST]`;
-
-    const response = await fetch(
-      `https://api-inference.huggingface.co/models/${encodeURIComponent(
-        DEFAULT_MODEL
-      )}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${hfKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          inputs,
-          parameters: {
-            max_new_tokens: 800,
-            temperature: 0.5,
-            return_full_text: false,
-          },
-        }),
-        // HF free tier can be a bit slow at cold start
-        // you can bump this if you see timeouts on first run
-        // @ts-ignore
-        next: { revalidate: 0 },
-      }
-    );
-
-    if (!response.ok) {
-      const errText = await response.text().catch(() => "");
-      return NextResponse.json(
-        {
-          error: `Hugging Face API error: ${response.status} ${response.statusText}`,
-          details: errText,
-        },
-        { status: 502 }
-      );
-    }
-
-    // The Inference API often returns an array like:
-    // [{ generated_text: "...response..." }]
-    const data = await response.json();
-
-    const text: string =
-      Array.isArray(data)
-        ? data[0]?.generated_text ?? JSON.stringify(data)
-        : data?.generated_text ?? JSON.stringify(data);
-
-    const parsed = extractJson(text) as EvalResult;
-
-    // Minimal sanity checks to avoid crashing the UI
-    if (!parsed?.oneLiner) parsed.oneLiner = idea;
-    if (typeof parsed?.score !== "number") parsed.score = 60;
-    if (!["green", "yellow", "red"].includes(parsed?.verdict)) {
-      parsed.verdict = parsed.score >= 75 ? "green" : parsed.score >= 55 ? "yellow" : "red";
-    }
-    if (!Array.isArray(parsed.strengths)) parsed.strengths = [];
-    if (!Array.isArray(parsed.risks)) parsed.risks = [];
-    if (!Array.isArray(parsed.nextSteps)) parsed.nextSteps = [];
-    if (!parsed.summary) parsed.summary = "";
-    if (!parsed.market) parsed.market = "";
+    const raw = await callHF(prompt);
+    const parsed = extractJson(raw);
+    const clean = sanitize(parsed, idea);
 
     return NextResponse.json(
-      {
-        ok: true,
-        model: DEFAULT_MODEL,
-        data: parsed,
-      },
+      { ok: true, model: DEFAULT_MODEL, data: clean },
       { status: 200 }
     );
   } catch (err: any) {
     return NextResponse.json(
-      {
-        error: "Failed to evaluate idea.",
-        details: err?.message || String(err),
-      },
+      { error: "Failed to evaluate idea.", details: err?.message || String(err) },
       { status: 500 }
     );
   }
 }
 
-// Optional: allow OPTIONS for CORS if you ever call this from another origin
+export async function GET(req: Request) {
+  // Allow GET /api/evaluate?q=Your+idea
+  return POST(req);
+}
+
 export async function OPTIONS() {
   return NextResponse.json({}, { status: 200 });
 }
