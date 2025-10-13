@@ -69,7 +69,7 @@ export default function HomePage() {
   };
 
   return (
-    <div className="container py-12">
+    <div className="container mx-auto max-w-3xl px-4 py-12">
       <header className="mb-10">
         <div className="mb-4 flex items-center justify-between">
           <div />
@@ -77,18 +77,15 @@ export default function HomePage() {
         </div>
         <h1 className="text-3xl font-semibold">Turn any raw idea into a VC-style memo.</h1>
         <p className="text-gray-600 mt-2">Type your idea. We’ll infer the rest. No signup required.</p>
-        <div className="mt-6 text-xs text-gray-500">
-          Trusted by early-stage builders & students. As seen on <span className="font-medium">Product Hunt</span> beta lists. (Placeholder logos)
-        </div>
       </header>
 
-      <div className="card p-6 space-y-4">
+      <div className="rounded-2xl border p-6 space-y-4">
         <label className="block text-sm font-medium">Describe your idea in one line</label>
         <textarea
           value={idea}
           onChange={(e)=>setIdea(e.target.value)}
           placeholder={`e.g., "Tinder for pet owners" or "AI app that writes investor emails"`}
-          className="w-full rounded-xl border border-gray-300 p-3 min-h-[90px] focus:outline-none focus:ring-2 focus:ring-indigo"
+          className="w-full rounded-xl border border-gray-300 p-3 min-h-[90px] focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         <details className="text-sm text-gray-600">
           <summary className="cursor-pointer select-none">Advanced (optional)</summary>
@@ -111,7 +108,7 @@ export default function HomePage() {
         <button
           disabled={!canSubmit}
           onClick={onSubmit}
-          className={`rounded-xl px-4 py-2 font-medium ${canSubmit ? 'bg-indigo text-white hover:opacity-90' : 'bg-gray-300 text-gray-600 cursor-not-allowed'}`}
+          className={`rounded-xl px-4 py-2 font-medium ${canSubmit ? 'bg-indigo-600 text-white hover:opacity-90' : 'bg-gray-300 text-gray-600 cursor-not-allowed'}`}
         >
           {loading ? 'Drafting your memo…' : '⚡ Generate Evaluation'}
         </button>
@@ -128,7 +125,7 @@ export default function HomePage() {
 
       {!loading && data ? (
         <div className="mt-10 space-y-8">
-          <div className="card p-6">
+          <div className="rounded-2xl border p-6">
             <div className="print:hidden flex justify-end mb-2"><PrintButton /></div>
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -137,7 +134,7 @@ export default function HomePage() {
               </div>
               <div className="text-right">
                 <div className="text-2xl font-bold">{data.meta.overall_score.toFixed(1)} / 10</div>
-                <div className="text-xs uppercase tracking-wide text-indigo">{data.meta.verdict}</div>
+                <div className="text-xs uppercase tracking-wide text-indigo-600">{data.meta.verdict}</div>
               </div>
             </div>
           </div>
@@ -160,7 +157,7 @@ export default function HomePage() {
             </button>
           </div>
 
-          <div className="card p-6">
+          <div className="rounded-2xl border p-6">
             <div className="grid md:grid-cols-2 gap-4">
               {data.scores.map((s, idx) => (
                 <ScoreBar key={idx} label={labels[s.key]} score={s.score} note={s.note} />
@@ -168,7 +165,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="card p-6 space-y-4">
+          <div className="rounded-2xl border p-6 space-y-4">
             <Section title="Problem" body={data.memo.problem} />
             <Section title="Solution" body={data.memo.solution} />
             <Section title="Target Audience" body={data.memo.icp} />
@@ -180,7 +177,7 @@ export default function HomePage() {
 
           <div className="grid md:grid-cols-3 gap-4">
             {data.next_steps.map((n, i) => (
-              <div key={i} className="card p-4">
+              <div key={i} className="rounded-2xl border p-4">
                 <div className="text-sm font-semibold">{n.title}</div>
                 <div className="text-sm text-gray-600 mt-1">{n.what}</div>
                 <div className="text-xs text-gray-500 mt-2">Metric: {n.metric}</div>
@@ -188,7 +185,7 @@ export default function HomePage() {
             ))}
           </div>
 
-          <div className="card p-6">
+          <div className="rounded-2xl border p-6">
             <h3 className="font-semibold mb-3">Comparable Companies</h3>
             <div className="grid md:grid-cols-2 gap-3">
               {data.comparables.map((c, i) => (
@@ -208,7 +205,7 @@ export default function HomePage() {
 
       {showExamples ? (
         <div className="fixed inset-0 bg-black/30 flex items-center justify-center p-4 z-50">
-          <div className="card p-6 max-w-xl w-full relative">
+          <div className="rounded-2xl border p-6 max-w-xl w-full relative bg-white">
             <button className="absolute right-3 top-3 text-sm text-gray-500" onClick={()=>setShowExamples(false)}>Close</button>
             <h3 className="text-lg font-semibold mb-3">Try these examples</h3>
             <ul className="space-y-2 text-sm">
