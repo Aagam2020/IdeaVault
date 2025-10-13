@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import ScoreBar from '../components/ScoreBar';
 import Skeleton from '../components/Skeleton';
 import { compressToEncodedURIComponent } from 'lz-string';
@@ -46,6 +46,7 @@ export default function HomePage() {
       if (!res.ok) throw new Error(json.error || 'Failed');
       setData(json.result as EvalJSON);
 
+      // store lightweight history locally
       try {
         const lib = JSON.parse(localStorage.getItem('iv_library') || '[]');
         lib.unshift({ ts: Date.now(), idea, result: json.result });
