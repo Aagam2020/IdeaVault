@@ -1,35 +1,35 @@
 'use client';
-import React, { useState, useEffect } from "react";
-import ScoreBar from "@/components/ScoreBar";
-import Skeleton from "@/components/Skeleton";
-import { compressToEncodedURIComponent } from "lz-string";
-import PrintButton from "@/components/PrintButton";
+import React, { useState, useEffect } from 'react';
+import ScoreBar from '@/components/ScoreBar';
+import Skeleton from '@/components/Skeleton';
+import { compressToEncodedURIComponent } from 'lz-string';
+import PrintButton from '@/components/PrintButton';
 
 type EvalJSON = {
-  meta: { idea_title: string; one_liner: string; overall_score: number; verdict: "Weak"|"Promising"|"Strong" };
-  scores: { key: "market"|"urgency"|"feasibility"|"differentiation"|"monetization"|"gtm"; score: number; note: string; }[];
-  memo: { problem: string; solution: string; icp: string; market_timing: string; business_model: string; gtm: string; risks: string; };
-  next_steps: { title: string; what: string; metric: string; }[];
-  comparables: { name: string; note: string; }[];
+  meta: { idea_title: string; one_liner: string; overall_score: number; verdict: 'Weak'|'Promising'|'Strong' };
+  scores: { key: 'market'|'urgency'|'feasibility'|'differentiation'|'monetization'|'gtm'; score: number; note: string }[];
+  memo: { problem: string; solution: string; icp: string; market_timing: string; business_model: string; gtm: string; risks: string };
+  next_steps: { title: string; what: string; metric: string }[];
+  comparables: { name: string; note: string }[];
   assumptions: string[];
 };
 
 export default function HomePage() {
-  const [idea, setIdea] = useState("");
-  const [category, setCategory] = useState("");
-  const [audience, setAudience] = useState("");
-  const [geo, setGeo] = useState("");
+  const [idea, setIdea] = useState('');
+  const [category, setCategory] = useState('');
+  const [audience, setAudience] = useState('');
+  const [geo, setGeo] = useState('');
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<EvalJSON | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const [showExamples, setShowExamples] = useState(false);
-  const [progressMsg, setProgressMsg] = useState("Thinking like an analyst…");
+  const [progressMsg, setProgressMsg] = useState('Thinking like an analyst…');
 
   const canSubmit = idea.trim().length >= 8 && !loading;
 
   async function onSubmit() {
-    const msgs = ["Thinking like an analyst…","Sizing the market…","Evaluating feasibility…","Drafting your memo…"];
+    const msgs = ['Thinking like an analyst…','Sizing the market…','Evaluating feasibility…','Drafting your memo…'];
     let i = 0;
     const id = setInterval(() => { i = (i + 1) % msgs.length; setProgressMsg(msgs[i]); }, 1500);
 
@@ -37,36 +37,35 @@ export default function HomePage() {
     setErr(null);
     setData(null);
     try {
-      const res = await fetch("/api/evaluate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch('/api/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idea, category, audience, geo })
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed");
+      if (!res.ok) throw new Error(json.error || 'Failed');
       setData(json.result as EvalJSON);
 
-      // Save to localStorage library (simple, browser-only)
       try {
-        const lib = JSON.parse(localStorage.getItem("iv_library") || "[]");
+        const lib = JSON.parse(localStorage.getItem('iv_library') || '[]');
         lib.unshift({ ts: Date.now(), idea, result: json.result });
-        localStorage.setItem("iv_library", JSON.stringify(lib).slice(0, 5000000));
+        localStorage.setItem('iv_library', JSON.stringify(lib).slice(0, 5000000));
       } catch {}
     } catch (e: any) {
-      setErr(e.message || "Something went wrong");
+      setErr(e.message || 'Something went wrong');
     } finally {
       try { clearInterval(id as any); } catch {}
       setLoading(false);
     }
   }
 
-  const labels: Record<EvalJSON["scores"][number]["key"], string> = {
-    market: "Market Potential",
-    urgency: "Problem Urgency",
-    feasibility: "Feasibility",
-    differentiation: "Differentiation",
-    monetization: "Monetization",
-    gtm: "GTM Clarity",
+  const labels: Record<EvalJSON['scores'][number]['key'], string> = {
+    market: 'Market Potential',
+    urgency: 'Problem Urgency',
+    feasibility: 'Feasibility',
+    differentiation: 'Differentiation',
+    monetization: 'Monetization',
+    gtm: 'GTM Clarity',
   };
 
   return (
@@ -112,22 +111,22 @@ export default function HomePage() {
         <button
           disabled={!canSubmit}
           onClick={onSubmit}
-          className={`rounded-xl px-4 py-2 font-medium ${canSubmit ? "bg-indigo text-white hover:opacity-90" : "bg-gray-300 text-gray-600 cursor-not-allowed"}`}
+          className={`rounded-xl px-4 py-2 font-medium ${canSubmit ? 'bg-indigo text-white hover:opacity-90' : 'bg-gray-300 text-gray-600 cursor-not-allowed'}`}
         >
-          {loading ? "Drafting your memo…" : "⚡ Generate Evaluation"}
+          {loading ? 'Drafting your memo…' : '⚡ Generate Evaluation'}
         </button>
 
         {err && <div className="text-sm text-red-600">{err}</div>}
       </div>
 
-      {loading && (
+      {loading ? (
         <div className="mt-10">
           <Skeleton />
           <div className="mt-2 text-sm text-gray-600">{progressMsg}</div>
         </div>
-      )}
+      ) : null}
 
-      {!loading && data && (
+      {!loading && data ? (
         <div className="mt-10 space-y-8">
           <div className="card p-6">
             <div className="print:hidden flex justify-end mb-2"><PrintButton /></div>
@@ -151,9 +150,9 @@ export default function HomePage() {
                   const payload = compressToEncodedURIComponent(JSON.stringify(data));
                   const url = `${window.location.origin}/view?d=${payload}`;
                   navigator.clipboard.writeText(url);
-                  alert("Public link copied to clipboard!");
+                  alert('Public link copied to clipboard!');
                 } catch {
-                  alert("Could not create share link");
+                  alert('Could not create share link');
                 }
               }}
             >
@@ -202,13 +201,12 @@ export default function HomePage() {
           </div>
 
           <div className="text-sm text-gray-500">
-            Assumptions: {data.assumptions.join(" · ")}
+            Assumptions: {data.assumptions.join(' · ')}
           </div>
         </div>
-      )}
+      ) : null}
 
-      {/* Examples Modal */}
-      {showExamples && (
+      {showExamples ? (
         <div className="fixed inset-0 bg-black/30 flex items-center justify-center p-4 z-50">
           <div className="card p-6 max-w-xl w-full relative">
             <button className="absolute right-3 top-3 text-sm text-gray-500" onClick={()=>setShowExamples(false)}>Close</button>
@@ -220,7 +218,7 @@ export default function HomePage() {
             </ul>
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -233,4 +231,3 @@ function Section({ title, body }: { title: string; body: string }) {
     </div>
   );
 }
-
