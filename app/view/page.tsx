@@ -2,8 +2,9 @@
 import React from 'react';
 import { useSearchParams } from 'next/navigation';
 import { decompressFromEncodedURIComponent } from 'lz-string';
-import ScoreBar from '../../components/ScoreBar';
-import PrintButton from '../../components/PrintButton';
+import ScoreBar from '@/components/ScoreBar';
+import PrintButton from '@/components/PrintButton';
+
 
 type EvalJSON = {
   meta: { idea_title: string; one_liner: string; overall_score: number; verdict: 'Weak'|'Promising'|'Strong' };
