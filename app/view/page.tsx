@@ -1,4 +1,3 @@
-
 'use client';
 import React from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -6,13 +5,12 @@ import { decompressFromEncodedURIComponent } from 'lz-string';
 import ScoreBar from '../../components/ScoreBar';
 import PrintButton from '../../components/PrintButton';
 
-
 type EvalJSON = {
   meta: { idea_title: string; one_liner: string; overall_score: number; verdict: 'Weak'|'Promising'|'Strong' };
-  scores: { key: 'market'|'urgency'|'feasibility'|'differentiation'|'monetization'|'gtm'; score: number; note: string; }[];
-  memo: { problem: string; solution: string; icp: string; market_timing: string; business_model: string; gtm: string; risks: string; };
-  next_steps: { title: string; what: string; metric: string; }[];
-  comparables: { name: string; note: string; }[];
+  scores: { key: 'market'|'urgency'|'feasibility'|'differentiation'|'monetization'|'gtm'; score: number; note: string }[];
+  memo: { problem: string; solution: string; icp: string; market_timing: string; business_model: string; gtm: string; risks: string };
+  next_steps: { title: string; what: string; metric: string }[];
+  comparables: { name: string; note: string }[];
   assumptions: string[];
 };
 
